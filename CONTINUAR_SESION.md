@@ -13,6 +13,7 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
    - Validado: todo `test.csv` en dos lotes (1,000 + 459) coincide con el pipeline fila por fila (diferencia ≤ 0.005 USD). Unos 5 s por lote de 1,000.
    - El usuario recibió tres JSON para Postman: dos válidas, una mezcla y todas inválidas.
    - Se desarrolló en la rama `feature/predict-multiple-rows` y se integró a `main` con el PR #1 (merge `ff9f567`, 2026-12-05). Después del merge, `pytest` en `main`: 34 pruebas pasan.
+✅ `/predict_one_row` devuelve también `uuid` (UUID4 por predicción), a pedido del usuario para la web app (`house_pricing_B_webapp`, que lo muestra como "Identificador de la predicción" en su modal). `id` sigue como eco del Id de entrada, por compatibilidad. 35 pruebas pasan. Integrado directo a `main` por decisión del usuario, con commit y push el 2026-12-06.
 
 ## Decisiones del usuario
 
@@ -22,7 +23,7 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
 - **`/predict_one_row`:**
   - Entrada: el registro crudo con las 79 columnas de Kaggle. Todas las claves son obligatorias, el valor puede ser `null`, una clave desconocida da 422 e `Id` es opcional.
   - Categóricas en texto libre, sin catálogo cerrado.
-  - Salida: `{id, prediction, is_coherent, timestamp}`, con claves en inglés. `is_coherent` usa `SALEPRICE_RANGE`, y la predicción no coherente se devuelve igual.
+  - Salida: `{id, uuid, prediction, is_coherent, timestamp}`, con claves en inglés. `uuid` se agregó el 2026-12-05 para que la web app tenga un identificador sin enviar `Id`. `is_coherent` usa `SALEPRICE_RANGE`, y la predicción no coherente se devuelve igual.
   - Errores: 422 entrada inválida, 500 falla del pipeline (mensaje genérico), 503 modelo no cargado.
   - La hora es la local del servidor, con formato `AAAA-MM-DD HH:MM:SS`, tomada al recibir la solicitud.
 - **`/predict_multiple_rows`:**
@@ -77,6 +78,7 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
    - GitHub había creado un "Initial commit" con un README de una línea. El usuario pidió reemplazarlo, y se hizo con `--force-with-lease`.
    - La primera integración (`52f8bc3` y `bdbbf1b`) fue directo a `main`, a pedido del usuario. No es una regla: el usuario dirá cuándo un cambio va en una rama nueva, con PR mediante enlace prellenado. Pregunta si no está claro.
 3. (Proyecto de ML) Revisar el imputador aleatorio; ver Hallazgos.
+4. Documentar el `uuid` de `/predict_one_row` en la fase 6 de la skill `papd-product-development` (pendiente de commit en la skill).
 
 ## Convenciones
 

@@ -100,12 +100,15 @@ El ejemplo completo de entrada está en `/docs` (es la primera fila de `test.csv
 ```json
 {
   "id": 1461,
+  "uuid": "3f2b9c1e-8d4a-4c55-9b1e-2a7d6f0c8e41",
   "prediction": 120198.62,
   "is_coherent": true,
   "timestamp": "2026-11-30 14:05:32"
 }
 ```
 
+- `id`: el `Id` que se envió, o `null` si no se envió.
+- `uuid`: identificador único (UUID4) que la API genera para cada predicción, igual que en `/predict_multiple_rows`. Sirve para rastrearla en `logs/api.log`. La web app lo muestra como "Identificador de la predicción".
 - `prediction`: precio predicho en USD, redondeado a 2 decimales.
 - `is_coherent`: `true` si la predicción es finita y está dentro del rango de precios de train (34,900 a 755,000 USD). Si no lo es, igual se devuelve, con `false`.
 - `timestamp`: fecha y hora local del servidor en que se recibió la solicitud.

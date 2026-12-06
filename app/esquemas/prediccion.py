@@ -194,6 +194,8 @@ class RespuestaPrediccion(BaseModel):
 
     Attributes:
         id: ``Id`` recibido en la entrada, o ``null`` si no se envió.
+        uuid: Identificador único que la API genera para esta
+            predicción (UUID4), igual que en ``/predict_multiple_rows``.
         prediction: Precio de venta predicho, en USD.
         is_coherent: ``True`` si la predicción es finita y está dentro
             del rango de precios de train (``SALEPRICE_RANGE``).
@@ -202,6 +204,7 @@ class RespuestaPrediccion(BaseModel):
     """
 
     id: int | None = Field(examples=[1461])
+    uuid: UUID
     prediction: float = Field(examples=[120198.62])
     is_coherent: bool = Field(examples=[True])
     timestamp: str = Field(examples=["2026-11-30 14:05:32"])

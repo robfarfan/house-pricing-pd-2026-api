@@ -72,14 +72,20 @@ def predict_one_row(
         servicio: Servicio de predicción con el pipeline cargado.
 
     Returns:
-        El precio predicho, si es coherente y la fecha y hora en que se
-        recibió la solicitud.
+        El precio predicho, si es coherente, la fecha y hora en que se
+        recibió la solicitud y un ``uuid`` nuevo que identifica la
+        predicción.
 
     Raises:
         HTTPException: 500 si el pipeline falla al predecir.
     """
     fecha_hora = datetime.now().strftime(FORMATO_FECHA_HORA)
-    logger.info("Predicción solicitada para Id={}", registro.Id)
+    identificador = uuid4()
+    logger.info(
+        "Predicción solicitada para Id={} (uuid={})",
+        registro.Id,
+        identificador,
+    )
 
     try:
         precio, coherente = servicio.predecir(registro.a_columnas_kaggle())
@@ -97,6 +103,7 @@ def predict_one_row(
     )
     return RespuestaPrediccion(
         id=registro.Id,
+        uuid=identificador,
         prediction=round(precio, 2),
         is_coherent=coherente,
         timestamp=fecha_hora,

@@ -55,8 +55,11 @@ def test_predice_registro_de_ejemplo(cliente: TestClient) -> None:
 
     assert respuesta.status_code == 200
     cuerpo = respuesta.json()
-    assert set(cuerpo) == {"id", "prediction", "is_coherent", "timestamp"}
+    assert set(cuerpo) == {
+        "id", "uuid", "prediction", "is_coherent", "timestamp"
+    }
     assert cuerpo["id"] == 1461
+    assert UUID(cuerpo["uuid"]).version == 4
     assert cuerpo["prediction"] == pytest.approx(PRECIO_ESPERADO_1461)
     assert cuerpo["is_coherent"] is True
     datetime.strptime(cuerpo["timestamp"], FORMATO_FECHA_HORA)
@@ -71,6 +74,17 @@ def test_id_es_opcional(cliente: TestClient) -> None:
 
     assert respuesta.status_code == 200
     assert respuesta.json()["id"] is None
+    assert UUID(respuesta.json()["uuid"]).version == 4
+
+
+def test_cada_prediccion_tiene_un_uuid_distinto(cliente: TestClient) -> None:
+    """Dos solicitudes iguales reciben ``uuid`` distintos."""
+    uuids = {
+        cliente.post(RUTA, json=REGISTRO_EJEMPLO).json()["uuid"]
+        for _ in range(2)
+    }
+
+    assert len(uuids) == 2
 
 
 def test_acepta_features_en_null(cliente: TestClient) -> None:
