@@ -1,0 +1,22 @@
+[project]
+name = "house_pricing_api"
+version = "0.1.0"
+description = "API con FastAPI para predicciones en línea del modelo House Pricing."
+requires-python = "~=3.11.0"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 79
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+force-sort-within-sections = true

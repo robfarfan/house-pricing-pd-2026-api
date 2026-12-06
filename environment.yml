@@ -1,0 +1,10 @@
+name: env_house_pricing_api
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  # OpenBLAS: con MKL el proceso de Python se puede caer en Windows.
+  - libblas=*=*openblas
+  - pip
+  - pip:
+      - -r requirements.txt
