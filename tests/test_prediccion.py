@@ -1,15 +1,16 @@
-"""Pruebas del endpoint de predicción individual /predict_one_row."""
+"""Pruebas de los endpoints de predicción (individual y por lote)."""
 
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.rutas import prediccion as rutas_prediccion
 from app.api.rutas.prediccion import FORMATO_FECHA_HORA
-from app.esquemas.prediccion import REGISTRO_EJEMPLO
+from app.esquemas.prediccion import REGISTRO_EJEMPLO, REGISTRO_EJEMPLO_2
 from app.main import app
 from app.servicios.prediccion import (
     ErrorPrediccion,
@@ -18,6 +19,7 @@ from app.servicios.prediccion import (
 )
 
 RUTA = "/predict_one_row"
+RUTA_LOTE = "/predict_multiple_rows"
 
 # Predicción del proyecto de ML para Id 1461 (primera fila de test.csv).
 PRECIO_ESPERADO_1461 = 120198.62
@@ -183,3 +185,175 @@ def test_coherencia_usa_saleprice_range(precio: float, esperado: bool) -> None:
     servicio = obtener_servicio_prediccion()
 
     assert servicio.es_coherente(precio) is esperado
+
+
+# --- /predict_multiple_rows ---
+
+
+def _prediccion_individual(cliente: TestClient, registro: dict) -> float:
+    """Predice un registro con /predict_one_row.
+
+    Args:
+        cliente: Cliente de pruebas.
+        registro: Registro crudo.
+
+    Returns:
+        El precio predicho.
+    """
+    respuesta = cliente.post(RUTA, json=registro)
+    assert respuesta.status_code == 200
+    return respuesta.json()["prediction"]
+
+
+def test_lote_predice_todas_las_filas(cliente: TestClient) -> None:
+    """Dos filas válidas: 200, resumen, orden y UUID distintos."""
+    respuesta = cliente.post(
+        RUTA_LOTE, json=[REGISTRO_EJEMPLO, REGISTRO_EJEMPLO_2]
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    datetime.strptime(cuerpo["timestamp"], FORMATO_FECHA_HORA)
+    assert (cuerpo["n_rows"], cuerpo["n_valid"], cuerpo["n_invalid"]) == (
+        2,
+        2,
+        0,
+    )
+    assert cuerpo["n_coherent"] == 2
+    filas = cuerpo["predictions"]
+    assert [fila["index"] for fila in filas] == [0, 1]
+    assert all(fila["errors"] == [] for fila in filas)
+    assert filas[0]["prediction"] == pytest.approx(PRECIO_ESPERADO_1461)
+    uuids = {UUID(fila["uuid"]) for fila in filas}
+    assert len(uuids) == 2
+    assert "id" not in filas[0]
+
+
+def test_lote_coincide_con_prediccion_individual(
+    cliente: TestClient,
+) -> None:
+    """Cada fila da lo mismo que en /predict_one_row, aun con nulos."""
+    registros = [
+        REGISTRO_EJEMPLO,
+        _registro(LotFrontage=None),
+        {**REGISTRO_EJEMPLO_2, "GarageYrBlt": None},
+        REGISTRO_EJEMPLO_2,
+        _registro(LotFrontage=None, GarageYrBlt=None, BsmtQual=None),
+    ]
+
+    respuesta = cliente.post(RUTA_LOTE, json=registros)
+
+    assert respuesta.status_code == 200
+    en_lote = [f["prediction"] for f in respuesta.json()["predictions"]]
+    individuales = [_prediccion_individual(cliente, r) for r in registros]
+    assert en_lote == individuales
+
+
+def test_lote_predice_las_validas_y_marca_las_invalidas(
+    cliente: TestClient,
+) -> None:
+    """Las filas inválidas vuelven con sus errores y sin predicción."""
+    sin_columna = _registro()
+    del sin_columna["GrLivArea"]
+    filas = [
+        REGISTRO_EJEMPLO,
+        _registro(GrLivArea="grande"),
+        5,
+        sin_columna,
+        _registro(Precio=100),
+    ]
+
+    respuesta = cliente.post(RUTA_LOTE, json=filas)
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert (cuerpo["n_rows"], cuerpo["n_valid"], cuerpo["n_invalid"]) == (
+        5,
+        1,
+        4,
+    )
+    valida, *invalidas = cuerpo["predictions"]
+    assert valida["prediction"] == pytest.approx(PRECIO_ESPERADO_1461)
+    for fila in invalidas:
+        assert fila["prediction"] is None
+        assert fila["is_coherent"] is None
+        UUID(fila["uuid"])
+    campos = [[e["field"] for e in fila["errors"]] for fila in invalidas]
+    assert campos == [["GrLivArea"], ["(fila)"], ["GrLivArea"], ["Precio"]]
+
+
+def test_lote_sin_filas_validas_responde_422(cliente: TestClient) -> None:
+    """Si ninguna fila es válida responde 422 con los errores."""
+    respuesta = cliente.post(
+        RUTA_LOTE, json=[_registro(GrLivArea="grande"), 5]
+    )
+
+    assert respuesta.status_code == 422
+    errores = respuesta.json()["detail"]["errors"]
+    assert [e["index"] for e in errores] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    "cuerpo",
+    [[], [{}] * 1001, REGISTRO_EJEMPLO, "texto"],
+    ids=["vacia", "mas_de_1000", "objeto", "texto"],
+)
+def test_lote_rechaza_body_que_no_es_lista_valida(
+    cliente: TestClient, cuerpo: Any
+) -> None:
+    """Responde 422 si el body no es una lista de 1 a 1,000 filas."""
+    respuesta = cliente.post(RUTA_LOTE, json=cuerpo)
+
+    assert respuesta.status_code == 422
+
+
+def test_lote_error_del_pipeline_responde_500(cliente: TestClient) -> None:
+    """Si el pipeline falla responde 500 sin exponer el detalle."""
+
+    class ServicioQueFalla:
+        def predecir_lote(
+            self, registros: list[dict[str, Any]]
+        ) -> list[tuple[float, bool]]:
+            raise ErrorPrediccion("detalle interno")
+
+    app.dependency_overrides[rutas_prediccion.servicio_disponible] = (
+        ServicioQueFalla
+    )
+
+    respuesta = cliente.post(RUTA_LOTE, json=[REGISTRO_EJEMPLO])
+
+    assert respuesta.status_code == 500
+    assert "detalle interno" not in respuesta.text
+
+
+def test_lote_modelo_no_disponible_responde_503(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si el modelo no se pudo cargar responde 503."""
+
+    def sin_modelo() -> None:
+        raise ModeloNoDisponible("sin modelo")
+
+    monkeypatch.setattr(
+        rutas_prediccion, "obtener_servicio_prediccion", sin_modelo
+    )
+
+    respuesta = cliente.post(RUTA_LOTE, json=[REGISTRO_EJEMPLO])
+
+    assert respuesta.status_code == 503
+
+
+def test_lote_hibrido_predice_aparte_las_filas_con_nulos() -> None:
+    """Las filas con nulos de imputación aleatoria van una por una."""
+    servicio = obtener_servicio_prediccion()
+    columna = servicio.features_imputacion_aleatoria[0]
+    registro = {
+        clave: valor
+        for clave, valor in _registro(**{columna: None}).items()
+        if clave != "Id"
+    }
+    sola = servicio.predecir(registro)
+
+    en_lote = servicio.predecir_lote([registro] * 3)
+
+    assert en_lote == [sola] * 3

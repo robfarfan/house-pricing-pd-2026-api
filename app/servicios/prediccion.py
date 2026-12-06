@@ -4,6 +4,12 @@ Adapta la lógica de ``scripts/inferencia.py`` del proyecto de ML
 (validación de tipos y control de coherencia) sin importar ese paquete.
 El pipeline se carga una sola vez por proceso y se reutiliza en cada
 petición.
+
+**Predicción híbrida.** El pipeline imputa algunas columnas con
+``RandomSampleImputer(seed="general")``, cuyo valor depende de cuántas
+filas se predicen juntas. Para que una casa dé el mismo precio sola o
+dentro de un lote, las filas con nulos en esas columnas se predicen una
+por una, y el resto en una sola llamada al pipeline.
 """
 
 from dataclasses import dataclass
@@ -14,6 +20,7 @@ from typing import Any
 
 import joblib
 from loguru import logger
+import numpy as np
 import pandas as pd
 from sklearn.compose import TransformedTargetRegressor
 import yaml
@@ -39,6 +46,8 @@ class ServicioPrediccion:
         features: Las ``MODEL_FEATURES`` que usa el modelo.
         features_numericas: Las features que el pipeline trata como
             numéricas.
+        features_imputacion_aleatoria: Las features que el pipeline
+            imputa con un valor aleatorio que depende del lote.
         precio_minimo: Límite inferior de ``SALEPRICE_RANGE``.
         precio_maximo: Límite superior de ``SALEPRICE_RANGE``.
     """
@@ -46,25 +55,30 @@ class ServicioPrediccion:
     pipeline: TransformedTargetRegressor
     features: list[str]
     features_numericas: list[str]
+    features_imputacion_aleatoria: list[str]
     precio_minimo: float
     precio_maximo: float
 
-    def preparar_registro(self, registro: dict[str, Any]) -> pd.DataFrame:
-        """Convierte un registro en un DataFrame de una fila para el pipeline.
+    def preparar_registros(
+        self, registros: list[dict[str, Any]]
+    ) -> pd.DataFrame:
+        """Convierte los registros en un DataFrame para el pipeline.
 
         Las features numéricas pasan a número y las categóricas al tipo
         texto de pandas, el mismo que tenían al entrenar. Esto importa
-        con una sola fila: una categórica en ``null`` llegaría como
+        con pocas filas: una categórica en ``null`` llegaría como
         ``object`` y los imputadores de feature-engine no la tratarían
         como texto.
 
         Args:
-            registro: Las 79 columnas de Kaggle, ``{columna: valor}``.
+            registros: Casas con las 79 columnas de Kaggle,
+                ``{columna: valor}``.
 
         Returns:
-            DataFrame de una fila con los tipos que espera el pipeline.
+            DataFrame con una fila por registro y los tipos que espera
+            el pipeline.
         """
-        datos = pd.DataFrame([registro])
+        datos = pd.DataFrame(registros)
         for columna in self.features:
             if columna in self.features_numericas:
                 datos[columna] = pd.to_numeric(datos[columna])
@@ -85,6 +99,99 @@ class ServicioPrediccion:
             self.precio_minimo <= precio <= self.precio_maximo
         )
 
+    def _predecir_pipeline(self, datos: pd.DataFrame) -> np.ndarray:
+        """Llama al pipeline y verifica que haya una predicción por fila.
+
+        Args:
+            datos: Filas ya preparadas con ``preparar_registros``.
+
+        Returns:
+            Los precios predichos, en el orden de ``datos``.
+
+        Raises:
+            ErrorPrediccion: Si el pipeline falla o devuelve otra
+                cantidad de predicciones.
+        """
+        try:
+            valores = np.asarray(self.pipeline.predict(datos), dtype=float)
+        except Exception as error:
+            logger.exception("El pipeline falló al predecir")
+            raise ErrorPrediccion("El pipeline falló al predecir") from error
+
+        if len(valores) != len(datos):
+            mensaje = (
+                f"Se esperaban {len(datos)} predicciones y hubo "
+                f"{len(valores)}"
+            )
+            logger.error(mensaje)
+            raise ErrorPrediccion(mensaje)
+        return valores
+
+    def predecir_lote(
+        self, registros: list[dict[str, Any]]
+    ) -> list[tuple[float, bool]]:
+        """Predice el precio de venta de varias casas.
+
+        Las filas con nulos en ``features_imputacion_aleatoria`` se
+        predicen una por una, para que den lo mismo que solas; el resto
+        va en una sola llamada al pipeline.
+
+        Args:
+            registros: Casas con las 79 columnas de Kaggle,
+                ``{columna: valor}``. Pueden tener valores ``None``; el
+                pipeline los imputa.
+
+        Returns:
+            Por cada registro, en el mismo orden, el precio predicho en
+            USD y si es coherente.
+
+        Raises:
+            ErrorPrediccion: Si el pipeline falla o no devuelve una
+                predicción por fila.
+        """
+        datos = self.preparar_registros(registros)
+        con_nulos = datos[self.features].isna().any(axis=1)
+        if con_nulos.any():
+            logger.warning(
+                "{} de {} filas tienen features en null; el pipeline "
+                "las imputará",
+                int(con_nulos.sum()),
+                len(datos),
+            )
+
+        individuales = (
+            datos[self.features_imputacion_aleatoria].isna().any(axis=1)
+        )
+        precios = np.empty(len(datos), dtype=float)
+        en_lote = np.flatnonzero(~individuales.to_numpy())
+        if len(en_lote):
+            precios[en_lote] = self._predecir_pipeline(datos.iloc[en_lote])
+        for posicion in np.flatnonzero(individuales.to_numpy()):
+            precios[posicion] = self._predecir_pipeline(
+                datos.iloc[[posicion]]
+            )[0]
+        logger.info(
+            "Predicción de {} filas: {} en lote y {} una por una",
+            len(datos),
+            len(en_lote),
+            len(datos) - len(en_lote),
+        )
+
+        resultados = []
+        for posicion, precio in enumerate(precios.tolist()):
+            coherente = self.es_coherente(precio)
+            if not coherente:
+                logger.error(
+                    "Predicción no coherente en la fila {}: {} "
+                    "(rango aceptado: {}-{})",
+                    posicion,
+                    precio,
+                    self.precio_minimo,
+                    self.precio_maximo,
+                )
+            resultados.append((precio, coherente))
+        return resultados
+
     def predecir(self, registro: dict[str, Any]) -> tuple[float, bool]:
         """Predice el precio de venta de una casa.
 
@@ -99,34 +206,7 @@ class ServicioPrediccion:
             ErrorPrediccion: Si el pipeline falla o no devuelve
                 exactamente una predicción.
         """
-        datos = self.preparar_registro(registro)
-        faltantes = [c for c in self.features if datos[c].isna().any()]
-        if faltantes:
-            logger.warning(
-                "Features en null, el pipeline las imputará: {}", faltantes
-            )
-
-        try:
-            valores = self.pipeline.predict(datos)
-        except Exception as error:
-            logger.exception("El pipeline falló al predecir")
-            raise ErrorPrediccion("El pipeline falló al predecir") from error
-
-        if len(valores) != 1:
-            mensaje = f"Se esperaba 1 predicción y hubo {len(valores)}"
-            logger.error(mensaje)
-            raise ErrorPrediccion(mensaje)
-
-        precio = float(valores[0])
-        coherente = self.es_coherente(precio)
-        if not coherente:
-            logger.error(
-                "Predicción no coherente: {} (rango aceptado: {}-{})",
-                precio,
-                self.precio_minimo,
-                self.precio_maximo,
-            )
-        return precio, coherente
+        return self.predecir_lote([registro])[0]
 
 
 def _leer_configuracion_pipeline(ruta: Path) -> dict[str, Any]:
@@ -149,21 +229,25 @@ def _leer_configuracion_pipeline(ruta: Path) -> dict[str, Any]:
     return configuracion
 
 
-def _obtener_features_numericas(
-    pipeline: TransformedTargetRegressor,
+def _variables_imputadas(
+    pipeline: TransformedTargetRegressor, *pasos: str
 ) -> list[str]:
-    """Obtiene las features que imputan los imputadores numéricos.
+    """Obtiene las variables que imputan los pasos indicados.
 
     Args:
         pipeline: Pipeline de inferencia ya entrenado.
+        *pasos: Nombres de los pasos de imputación del sub-pipeline
+            ``features``.
 
     Returns:
-        Nombres de las features numéricas.
+        Las variables de esos pasos, en orden.
     """
-    pasos = pipeline.regressor_.named_steps["features"].named_steps
-    return list(pasos["imputar_aleatorio"].variables_) + list(
-        pasos["imputar_mediana"].variables_
-    )
+    pasos_features = pipeline.regressor_.named_steps["features"].named_steps
+    return [
+        variable
+        for paso in pasos
+        for variable in pasos_features[paso].variables_
+    ]
 
 
 @lru_cache(maxsize=1)
@@ -190,7 +274,12 @@ def obtener_servicio_prediccion() -> ServicioPrediccion:
         servicio = ServicioPrediccion(
             pipeline=pipeline,
             features=list(config_pipeline["MODEL_FEATURES"]),
-            features_numericas=_obtener_features_numericas(pipeline),
+            features_numericas=_variables_imputadas(
+                pipeline, "imputar_aleatorio", "imputar_mediana"
+            ),
+            features_imputacion_aleatoria=_variables_imputadas(
+                pipeline, "imputar_aleatorio"
+            ),
             precio_minimo=float(rango["min"]),
             precio_maximo=float(rango["max"]),
         )

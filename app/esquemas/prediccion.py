@@ -1,7 +1,9 @@
-"""Esquemas del endpoint de predicción individual /predict_one_row.
+"""Esquemas de los endpoints de predicción.
 
-La entrada es un registro crudo de Kaggle (*House Prices*), con las 79
-columnas de ``test.csv`` y los mismos nombres. Las claves son
+``/predict_one_row`` recibe un registro y ``/predict_multiple_rows``
+una lista de registros. Cada registro viene crudo, como en Kaggle
+(*House Prices*): las 79 columnas de ``test.csv``, con los mismos
+nombres. Las claves son
 obligatorias, pero el valor puede ser ``null``: el pipeline imputa los
 faltantes y él mismo selecciona las 30 columnas que usa el modelo.
 
@@ -12,6 +14,7 @@ nombres válidos en Python y se reciben mediante un alias.
 """
 
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -43,6 +46,35 @@ REGISTRO_EJEMPLO: dict[str, Any] = {
     "YrSold": 2010, "SaleType": "WD", "SaleCondition": "Normal",
 }
 """Primera fila de ``test.csv`` (Id 1461), usada como ejemplo."""
+
+REGISTRO_EJEMPLO_2: dict[str, Any] = {
+    "Id": 1462, "MSSubClass": 20, "MSZoning": "RL", "LotFrontage": 81.0,
+    "LotArea": 14267, "Street": "Pave", "Alley": None, "LotShape": "IR1",
+    "LandContour": "Lvl", "Utilities": "AllPub", "LotConfig": "Corner",
+    "LandSlope": "Gtl", "Neighborhood": "NAmes", "Condition1": "Norm",
+    "Condition2": "Norm", "BldgType": "1Fam", "HouseStyle": "1Story",
+    "OverallQual": 6, "OverallCond": 6, "YearBuilt": 1958,
+    "YearRemodAdd": 1958, "RoofStyle": "Hip", "RoofMatl": "CompShg",
+    "Exterior1st": "Wd Sdng", "Exterior2nd": "Wd Sdng",
+    "MasVnrType": "BrkFace", "MasVnrArea": 108.0, "ExterQual": "TA",
+    "ExterCond": "TA", "Foundation": "CBlock", "BsmtQual": "TA",
+    "BsmtCond": "TA", "BsmtExposure": "No", "BsmtFinType1": "ALQ",
+    "BsmtFinSF1": 923.0, "BsmtFinType2": "Unf", "BsmtFinSF2": 0.0,
+    "BsmtUnfSF": 406.0, "TotalBsmtSF": 1329.0, "Heating": "GasA",
+    "HeatingQC": "TA", "CentralAir": "Y", "Electrical": "SBrkr",
+    "1stFlrSF": 1329, "2ndFlrSF": 0, "LowQualFinSF": 0, "GrLivArea": 1329,
+    "BsmtFullBath": 0, "BsmtHalfBath": 0, "FullBath": 1, "HalfBath": 1,
+    "BedroomAbvGr": 3, "KitchenAbvGr": 1, "KitchenQual": "Gd",
+    "TotRmsAbvGrd": 6, "Functional": "Typ", "Fireplaces": 0,
+    "FireplaceQu": None, "GarageType": "Attchd", "GarageYrBlt": 1958,
+    "GarageFinish": "Unf", "GarageCars": 1, "GarageArea": 312.0,
+    "GarageQual": "TA", "GarageCond": "TA", "PavedDrive": "Y",
+    "WoodDeckSF": 393, "OpenPorchSF": 36, "EnclosedPorch": 0,
+    "3SsnPorch": 0, "ScreenPorch": 0, "PoolArea": 0, "PoolQC": None,
+    "Fence": None, "MiscFeature": "Gar2", "MiscVal": 12500, "MoSold": 6,
+    "YrSold": 2010, "SaleType": "WD", "SaleCondition": "Normal",
+}
+"""Segunda fila de ``test.csv`` (Id 1462), usada como ejemplo."""
 
 
 class RegistroCasa(BaseModel):
@@ -173,3 +205,57 @@ class RespuestaPrediccion(BaseModel):
     prediction: float = Field(examples=[120198.62])
     is_coherent: bool = Field(examples=[True])
     timestamp: str = Field(examples=["2026-11-30 14:05:32"])
+
+
+class ErrorCampo(BaseModel):
+    """Un error de validación de una fila.
+
+    Attributes:
+        field: Columna con el problema, o ``(fila)`` si el problema es
+            la fila completa (por ejemplo, no es un objeto JSON).
+        message: Descripción del problema, en el texto de Pydantic.
+    """
+
+    field: str = Field(examples=["GrLivArea"])
+    message: str = Field(examples=["Input should be a valid number"])
+
+
+class PrediccionFila(BaseModel):
+    """Resultado de una fila en /predict_multiple_rows.
+
+    Attributes:
+        index: Posición de la fila en la lista de entrada, desde 0.
+        uuid: Identificador único que la API genera para esta fila.
+        prediction: Precio predicho en USD, o ``null`` si la fila es
+            inválida.
+        is_coherent: Si la predicción es finita y está dentro de
+            ``SALEPRICE_RANGE``, o ``null`` si la fila es inválida.
+        errors: Errores de validación; vacía si la fila es válida.
+    """
+
+    index: int = Field(examples=[0])
+    uuid: UUID
+    prediction: float | None = Field(examples=[120198.62])
+    is_coherent: bool | None = Field(examples=[True])
+    errors: list[ErrorCampo] = Field(default_factory=list)
+
+
+class RespuestaPrediccionMultiple(BaseModel):
+    """Respuesta de /predict_multiple_rows.
+
+    Attributes:
+        timestamp: Fecha y hora local en que se recibió la solicitud,
+            con formato ``AAAA-MM-DD HH:MM:SS``.
+        n_rows: Filas recibidas.
+        n_valid: Filas válidas, que se predijeron.
+        n_invalid: Filas inválidas, que no se predijeron.
+        n_coherent: Predicciones coherentes.
+        predictions: Una entrada por fila, en el orden de la entrada.
+    """
+
+    timestamp: str = Field(examples=["2026-12-05 10:15:02"])
+    n_rows: int
+    n_valid: int
+    n_invalid: int
+    n_coherent: int
+    predictions: list[PrediccionFila]
