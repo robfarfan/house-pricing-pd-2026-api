@@ -4,7 +4,7 @@ API con [FastAPI](https://fastapi.tiangolo.com/) para obtener en línea predicci
 
 El pipeline recibe los datos de la casa tal como vienen, sin transformar: selecciona las features, las imputa, las codifica y las escala, y devuelve el precio ya en dólares. La API solo valida la entrada y llama al modelo.
 
-> **Estado:** predicción individual disponible (`/predict_one_row`). La predicción por lote está pendiente.
+> **Estado:** predicción individual (`/predict_one_row`) y por lote (`/predict_multiple_rows`) disponibles.
 
 ## Estructura
 
@@ -74,6 +74,7 @@ uvicorn app.main:app --reload
 | GET | `/salud` | Indica si la API está arriba y si encuentra el archivo del modelo |
 | POST | `/saludar` | Ejemplo: devuelve un saludo con el nombre recibido y la fecha y hora |
 | POST | `/predict_one_row` | Predice el precio de venta (USD) de una casa |
+| POST | `/predict_multiple_rows` | Predice el precio de venta (USD) de varias casas (hasta 1,000) |
 
 ### `GET /salud`
 
@@ -116,7 +117,66 @@ El ejemplo completo de entrada está en `/docs` (es la primera fila de `test.csv
 | 500 | El modelo falló al predecir (el detalle queda en `logs/api.log`) |
 | 503 | El modelo no se pudo cargar |
 
-> **Nota sobre nulos en `LotFrontage` y `GarageYrBlt`:** el modelo los imputa con un valor aleatorio que depende de cuántas filas se predicen juntas. Por eso, para una casa con esos nulos, `/predict_one_row` puede dar un precio distinto al que da el modelo cuando predice todo `test.csv` en un lote. Para una misma casa enviada sola, el resultado siempre es el mismo.
+> **Nota sobre nulos en `LotFrontage` y `GarageYrBlt`:** el modelo los imputa con un valor aleatorio que depende de cuántas filas se predicen juntas. La API lo compensa: las casas con esos nulos se predicen una por una, también dentro de `/predict_multiple_rows`. Así, una casa da el mismo precio en los dos endpoints, aunque puede diferir del que da el modelo cuando predice todo `test.csv` en un solo lote.
+
+### `POST /predict_multiple_rows`
+
+El body es directamente una **lista** de registros, cada uno como en `/predict_one_row`. Acepta de 1 a 1,000 filas; el máximo se cambia con `MAXIMO_FILAS_LOTE`.
+
+```json
+[
+  {"Id": 1461, "MSSubClass": 20, "MSZoning": "RH", "...": "..."},
+  {"Id": 1462, "MSSubClass": 20, "MSZoning": "RL", "...": "..."}
+]
+```
+
+Cada fila se valida por separado. Las válidas se predicen y las inválidas vuelven con sus errores, sin predicción. La respuesta trae una entrada por fila, en el orden de la entrada:
+
+```json
+{
+  "timestamp": "2026-12-05 10:15:02",
+  "n_rows": 2,
+  "n_valid": 1,
+  "n_invalid": 1,
+  "n_coherent": 1,
+  "predictions": [
+    {"index": 0, "uuid": "d9194513-e510-4bf6-87dd-4b9e8b8dc2e7",
+     "prediction": 120198.62, "is_coherent": true, "errors": []},
+    {"index": 1, "uuid": "bba9181d-ddae-4dc1-9ea4-be12d7824ee7",
+     "prediction": null, "is_coherent": null,
+     "errors": [{"field": "GrLivArea",
+                 "message": "Input should be a valid number, unable to parse string as a number"}]}
+  ]
+}
+```
+
+- `index`: posición de la fila en la lista de entrada, desde 0.
+- `uuid`: identificador único que la API genera para cada fila. Sirve para rastrearla en `logs/api.log`. El `Id` de entrada se acepta, pero no se devuelve.
+- `errors[].field`: la columna con el problema, o `(fila)` si el elemento no es un objeto JSON.
+- `prediction`, `is_coherent` y `timestamp`: igual que en `/predict_one_row`.
+
+| Código | Cuándo |
+|---|---|
+| 200 | Al menos una fila se predijo |
+| 422 | El body no es una lista, está vacía, pasa de 1,000 filas o ninguna fila es válida |
+| 500 | El modelo falló al predecir |
+| 503 | El modelo no se pudo cargar |
+
+Con 1,000 filas tarda unos 5 segundos, sobre todo por las casas que se predicen una por una.
+
+### Probar con Postman
+
+1. Levanta la API (`uvicorn app.main:app --reload`).
+2. Crea una petición `POST` a `http://127.0.0.1:8000/predict_one_row` o a `http://127.0.0.1:8000/predict_multiple_rows`.
+3. En **Body**, elige `raw` y luego `JSON`, y pega el registro de ejemplo de `/docs` (en el lote, una lista de registros).
+
+Casos útiles para el lote:
+
+| Lote | Respuesta esperada |
+|---|---|
+| Dos casas válidas (Id 1461 y 1462) | `200`, `n_valid: 2`, predicciones 120,198.62 y 148,805.80 |
+| Una válida, una con `"GrLivArea": "grande"` y una con `LotFrontage` y `GarageYrBlt` en `null` | `200`, `n_valid: 2`, `n_invalid: 1`; la fila inválida trae su error en `GrLivArea` |
+| Una sin la clave `GrLivArea` y otra con una clave extra (`"Precio": 100`) | `422`, `"Ninguna fila es válida"`, con los errores por `index` |
 
 ## Pruebas
 

@@ -8,6 +8,7 @@ Cada uno se puede cambiar con una variable de entorno o en un archivo
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
@@ -23,6 +24,8 @@ class Configuracion(BaseSettings):
         ruta_configuracion: Ruta de ``pipeline_config.yaml``.
         ruta_log: Ruta del archivo de log.
         nivel_log: Nivel mínimo de los mensajes de log.
+        maximo_filas_lote: Filas máximas por solicitud en
+            ``/predict_multiple_rows``.
     """
 
     model_config = SettingsConfigDict(
@@ -41,6 +44,7 @@ class Configuracion(BaseSettings):
     )
     ruta_log: Path = RAIZ_PROYECTO / "logs" / "api.log"
     nivel_log: str = "INFO"
+    maximo_filas_lote: int = Field(default=1000, ge=1)
 
 
 @lru_cache(maxsize=1)
