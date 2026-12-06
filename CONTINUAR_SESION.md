@@ -57,7 +57,11 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
 ## Pendientes
 
 1. Decidir con el usuario si hace falta un endpoint de predicción por lote.
-2. Conectar el remoto público en GitHub y hacer el primer commit y push cuando el usuario lo pida.
+2. ~~Remoto en GitHub~~ ✅ (2026-12-05).
+   - El repo público es `https://github.com/robfarfan/house-pricing-pd-2026-api`, sin token en la URL.
+   - `main` sigue a `origin/main`, con el primer commit `52f8bc3`.
+   - GitHub había creado un "Initial commit" con un README de una línea. El usuario pidió reemplazarlo, y se hizo con `--force-with-lease`.
+   - Desde aquí, el trabajo nuevo va en ramas y los PR se crean con un enlace prellenado.
 3. (Proyecto de ML) Revisar el imputador aleatorio; ver Hallazgos.
 
 ## Convenciones
