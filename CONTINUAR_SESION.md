@@ -12,7 +12,7 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
 ✅ `POST /predict_multiple_rows` (predicción por lote, híbrida), con 11 pruebas nuevas (34 en total).
    - Validado: todo `test.csv` en dos lotes (1,000 + 459) coincide con el pipeline fila por fila (diferencia ≤ 0.005 USD). Unos 5 s por lote de 1,000.
    - El usuario recibió tres JSON para Postman: dos válidas, una mezcla y todas inválidas.
-   - Se desarrolló en la rama `feature/predict-multiple-rows`, con push y PR hacia `main`. **Pendiente el merge, que hace el usuario en GitHub.**
+   - Se desarrolló en la rama `feature/predict-multiple-rows` y se integró a `main` con el PR #1 (merge `ff9f567`, 2026-12-05). Después del merge, `pytest` en `main`: 34 pruebas pasan.
 
 ## Decisiones del usuario
 
@@ -70,7 +70,7 @@ Este documento es la fuente de verdad del estado del repositorio. Léelo al inic
 
 ## Pendientes
 
-1. El usuario hace el merge del PR de `feature/predict-multiple-rows`. Después: `git switch main`, `git pull --ff-only`, `pytest`, y ofrecer borrar la rama (local y remota).
+1. ~~Borrar la rama `feature/predict-multiple-rows`~~ ✅ Se borró en local y en GitHub (2026-12-05).
 2. ~~Remoto en GitHub~~ ✅ (2026-12-05).
    - El repo público es `https://github.com/robfarfan/house-pricing-pd-2026-api`, sin token en la URL.
    - `main` sigue a `origin/main`, con el primer commit `52f8bc3`.
